@@ -3543,7 +3543,7 @@ dependencies = [
 
 [[package]]
 name = "service-pilot"
-version = "1.0.19"
+version = "1.0.20"
 dependencies = [
  "chrono",
  "serde",
