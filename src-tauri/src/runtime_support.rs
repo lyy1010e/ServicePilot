@@ -546,9 +546,11 @@ pub(crate) fn contains_servicepilot_classpath_cache(classpath: &str) -> bool {
     })
 }
 
+/// Returns `(artifactId, target/classes dir)` for every sibling Maven module the project
+/// depends on, directly or transitively, that has compiled classes on disk.
 pub(crate) async fn find_local_maven_module_classes(
     working_dir: &str,
-) -> BackendResult<Vec<String>> {
+) -> BackendResult<Vec<(String, String)>> {
     let working_dir = Path::new(working_dir);
     let pom_file = working_dir.join("pom.xml");
     if fs::metadata(&pom_file).await.is_err() {
@@ -575,8 +577,9 @@ pub(crate) async fn find_local_maven_module_classes(
             project_root.display()
         )
     })?;
-    let mut class_dirs = Vec::new();
 
+    // Sibling module artifactId -> (module dir, artifactIds its pom references).
+    let mut siblings: HashMap<String, (PathBuf, HashSet<String>)> = HashMap::new();
     while let Some(entry) = entries
         .next_entry()
         .await
@@ -598,18 +601,46 @@ pub(crate) async fn find_local_maven_module_classes(
         let Some(artifact_id) = extract_first_maven_artifact_id(&module_pom_content) else {
             continue;
         };
-        if !referenced_artifacts.contains(&artifact_id) {
+        let module_references = extract_maven_artifact_ids(&module_pom_content);
+        siblings.insert(artifact_id, (path, module_references));
+    }
+
+    // Walk the dependency chain transitively so modules reached only through another
+    // local module (launcher -> web -> application -> ...) are compiled-class sources
+    // too, instead of falling back to stale jars in the local Maven repository.
+    let mut pending: Vec<String> = referenced_artifacts.into_iter().collect();
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut class_dirs = Vec::new();
+    while let Some(artifact_id) = pending.pop() {
+        if !visited.insert(artifact_id.clone()) {
             continue;
         }
+        let Some((path, module_references)) = siblings.get(&artifact_id) else {
+            continue;
+        };
 
         let classes_dir = path.join("target").join("classes");
         if fs::metadata(&classes_dir).await.is_ok() {
-            class_dirs.push(classes_dir.to_string_lossy().to_string());
+            class_dirs.push((artifact_id.clone(), classes_dir.to_string_lossy().to_string()));
         }
+        pending.extend(module_references.iter().cloned());
     }
 
-    class_dirs.sort();
+    class_dirs.sort_by(|left, right| left.1.cmp(&right.1));
     Ok(class_dirs)
+}
+
+/// True when `entry` is the Maven-repository jar of one of the given local modules
+/// (`.../<artifactId>/<version>/<artifactId>-<version>.jar`). Those jars must be dropped
+/// from the dependency classpath once the module's `target/classes` is used instead,
+/// otherwise every class and resource (e.g. MyBatis mapper XML) is loaded twice.
+pub(crate) fn is_local_module_repository_jar(entry: &str, artifact_ids: &HashSet<String>) -> bool {
+    Path::new(entry)
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| artifact_ids.contains(name))
 }
 
 pub(crate) fn extract_maven_artifact_ids(pom: &str) -> HashSet<String> {
@@ -632,9 +663,19 @@ pub(crate) fn extract_maven_artifact_ids(pom: &str) -> HashSet<String> {
 }
 
 pub(crate) fn extract_first_maven_artifact_id(pom: &str) -> Option<String> {
-    let start = pom.find("<artifactId>")? + "<artifactId>".len();
-    let end = pom[start..].find("</artifactId>")? + start;
-    let artifact_id = pom[start..end].trim();
+    let pom_without_parent = match (pom.find("<parent>"), pom.find("</parent>")) {
+        (Some(start), Some(end)) if start < end => {
+            let mut stripped = String::with_capacity(pom.len());
+            stripped.push_str(&pom[..start]);
+            stripped.push_str(&pom[end + "</parent>".len()..]);
+            stripped
+        }
+        _ => pom.to_string(),
+    };
+
+    let start = pom_without_parent.find("<artifactId>")? + "<artifactId>".len();
+    let end = pom_without_parent[start..].find("</artifactId>")? + start;
+    let artifact_id = pom_without_parent[start..end].trim();
     (!artifact_id.is_empty()).then(|| artifact_id.to_string())
 }
 

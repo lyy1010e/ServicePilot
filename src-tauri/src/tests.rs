@@ -449,6 +449,97 @@ fn spring_started_line_matches_standard_and_service_specific_logs() {
 }
 
 #[test]
+fn first_maven_artifact_id_skips_parent_block() {
+    let pom = "<project><parent><groupId>g</groupId><artifactId>parent-app</artifactId></parent>\
+               <artifactId>child-module</artifactId></project>";
+
+    assert_eq!(
+        extract_first_maven_artifact_id(pom),
+        Some("child-module".to_string())
+    );
+    assert_eq!(
+        extract_first_maven_artifact_id("<project><artifactId>solo</artifactId></project>"),
+        Some("solo".to_string())
+    );
+}
+
+#[tokio::test]
+async fn local_maven_module_classes_only_include_declared_dependencies() {
+    let root = std::env::temp_dir().join(format!("service-pilot-test-{}", new_id()));
+    let write_module = |name: &str, deps: &[&str]| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("target").join("classes")).unwrap();
+        let dependencies = deps
+            .iter()
+            .map(|dep| format!("<dependency><artifactId>{dep}</artifactId></dependency>"))
+            .collect::<String>();
+        std::fs::write(
+            dir.join("pom.xml"),
+            format!(
+                "<project><parent><artifactId>root-app</artifactId></parent>\
+                 <artifactId>{name}</artifactId><dependencies>{dependencies}</dependencies></project>"
+            ),
+        )
+        .unwrap();
+        dir
+    };
+
+    let web_launcher = write_module("web-launcher", &["web"]);
+    write_module("web", &["app"]);
+    write_module("app", &["common"]);
+    write_module("common", &[]);
+    write_module("task-launcher", &["task"]);
+    write_module("task", &["app"]);
+
+    let classes = find_local_maven_module_classes(web_launcher.to_str().unwrap())
+        .await
+        .unwrap();
+
+    // Modules reached through the dependency chain are included (so stale jars in the local
+    // Maven repository are not used), but unrelated siblings sharing the same <parent>
+    // (task-launcher, task) must not leak into the classpath.
+    let expected = ["app", "common", "web"]
+        .iter()
+        .map(|name| {
+            (
+                name.to_string(),
+                root.join(name)
+                    .join("target")
+                    .join("classes")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(classes, expected);
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn local_module_repository_jars_are_dropped_but_third_party_jars_are_kept() {
+    let local = HashSet::from(["scp-infra".to_string(), "scp-web".to_string()]);
+    let repo = "C:\\Users\\me\\.m2\\repository";
+
+    assert!(is_local_module_repository_jar(
+        &format!("{repo}\\com\\anker\\hzero\\scp-infra\\1.0.0-SNAPSHOT\\scp-infra-1.0.0-SNAPSHOT.jar"),
+        &local
+    ));
+    assert!(is_local_module_repository_jar(
+        &format!("{repo}\\com\\anker\\hzero\\scp-web\\1.0.0-SNAPSHOT\\scp-web-1.0.0-SNAPSHOT.jar"),
+        &local
+    ));
+    assert!(!is_local_module_repository_jar(
+        &format!("{repo}\\org\\springframework\\spring-web\\5.3.0\\spring-web-5.3.0.jar"),
+        &local
+    ));
+    assert!(!is_local_module_repository_jar(
+        &format!("{repo}\\com\\anker\\hzero\\scp-task\\1.0.0-SNAPSHOT\\scp-task-1.0.0-SNAPSHOT.jar"),
+        &local
+    ));
+}
+
+#[test]
 fn spring_startup_access_signal_marks_only_starting_spring_services_ready() {
     assert!(is_spring_startup_access_signal(
         &RuntimeStatus::Starting,

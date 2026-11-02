@@ -384,6 +384,16 @@ impl ServicePilotBackend {
             }
         }
 
+        let pom_file = project_root.join("pom.xml");
+        if let Ok(pom) = fs::read_to_string(&pom_file).await {
+            if !extract_maven_modules(&pom).is_empty() {
+                return Err(format!(
+                    "{} is a multi-module Maven project (pom.xml declares <modules>). Pick a specific module's directory, or use \"Scan Import\" to add all of its modules at once.",
+                    project_root.display()
+                ));
+            }
+        }
+
         let cargo_file = project_root.join("Cargo.toml");
         if fs::metadata(&cargo_file).await.is_ok() {
             let content = fs::read_to_string(&cargo_file).await.map_err(|error| {

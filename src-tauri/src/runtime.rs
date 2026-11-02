@@ -77,15 +77,27 @@ impl ServicePilotBackend {
             )
         })?;
 
+        let local_modules = find_local_maven_module_classes(working_dir).await?;
+        let local_artifact_ids = local_modules
+            .iter()
+            .map(|(artifact_id, _)| artifact_id.clone())
+            .collect::<HashSet<_>>();
+        let local_module_classes = local_modules
+            .into_iter()
+            .map(|(_, classes_dir)| classes_dir)
+            .collect::<Vec<_>>();
+
+        // Modules served from their own target/classes must not also come from the
+        // (possibly stale) jars in the local Maven repository.
         let mut dependency_entries = Vec::new();
         dependency_entries.extend(
             dependency_classpath
                 .split(classpath_separator())
                 .map(str::trim)
                 .filter(|entry| !entry.is_empty())
+                .filter(|entry| !is_local_module_repository_jar(entry, &local_artifact_ids))
                 .map(ToOwned::to_owned),
         );
-        let local_module_classes = find_local_maven_module_classes(working_dir).await?;
 
         let bootstrap_jar = launch_support_dir.join("servicepilot-classpath.jar");
         self.write_java_classpath_manifest_jar(
