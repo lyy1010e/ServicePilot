@@ -4,3 +4,4 @@ src-tauri/target/
 .env*.local
 secrets/
 .claude/
+.worktrees/
