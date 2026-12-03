@@ -680,6 +680,79 @@ fn aggregator_root_ignores_modules_inside_xml_comments() {
 }
 
 #[test]
+fn compile_plan_reads_poms_that_are_not_utf8() {
+    let (root, module) = write_aggregator_fixture();
+    // A pom in the platform ANSI code page (GBK) with a Chinese comment: valid for
+    // Maven, but not valid UTF-8. It must still be recognised as an aggregator.
+    // "中文" in GBK is D6 D0 CE C4; the same text in UTF-8 would not reproduce this.
+    let gbk_comment = [0xD6, 0xD0, 0xCE, 0xC4];
+    let mut pom = b"<project><artifactId>platform-app</artifactId><!-- ".to_vec();
+    pom.extend_from_slice(&gbk_comment);
+    pom.extend_from_slice(b" --><modules><module>application</module></modules></project>");
+    std::fs::write(root.join("platform").join("pom.xml"), pom).unwrap();
+
+    assert_eq!(
+        resolve_compile_plan(&module),
+        CompilePlan::Aggregator {
+            root: root.join("platform"),
+            artifact_id: "application".to_string(),
+        }
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn module_plan_notice_distinguishes_standalone_from_self_aggregating() {
+    // No pom above declares this module and it has no <modules> of its own.
+    let (root, module) = write_aggregator_fixture();
+    std::fs::write(
+        root.join("platform").join("pom.xml"),
+        "<project><artifactId>platform-app</artifactId></project>",
+    )
+    .unwrap();
+    assert_eq!(
+        module_plan_notice(&module),
+        "No aggregator POM found above this module. Only this module will be compiled."
+    );
+
+    // The module aggregates others itself, so Maven compiles the whole project.
+    std::fs::write(
+        module.join("pom.xml"),
+        "<project><artifactId>application</artifactId>\
+         <modules><module>api</module></modules></project>",
+    )
+    .unwrap();
+    assert_eq!(
+        module_plan_notice(&module),
+        "This module is an aggregator POM. The whole project will be compiled."
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn maven_mirror_output_would_read_as_an_access_signal() {
+    // Why compile output is logged through `append_log_entry` and not `append_log`:
+    // the access detector matches any `http://localhost:` substring before its
+    // marker gate, so a Maven mirror line is indistinguishable from a Spring
+    // "started on port" line. If this ever stops holding, the bypass may be removed.
+    let line = "Downloading from nexus: http://localhost:8081/repository/public/";
+
+    assert_eq!(
+        extract_url(line),
+        Some("http://localhost:8081/repository/public".to_string())
+    );
+    assert_eq!(extract_port(line), Some(8081));
+    assert!(is_spring_startup_access_signal(
+        &RuntimeStatus::Starting,
+        &ServiceKind::Spring,
+        extract_url(line).as_deref(),
+        extract_port(line),
+    ));
+}
+
+#[test]
 fn compile_args_omit_empty_maven_settings() {
     let mut settings = default_settings();
     settings.maven_settings_file = "   ".to_string();

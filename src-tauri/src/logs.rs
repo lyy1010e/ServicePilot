@@ -116,7 +116,13 @@ impl ServicePilotBackend {
         }
     }
 
-    async fn append_log_entry(&self, service_id: &str, source: LogSource, text: String) {
+    /// Records one log line without running the startup/access/failure detectors.
+    ///
+    /// Use this for output that is not the service's own process: Maven's compile
+    /// output often contains a `http://localhost:NNNN` mirror URL, and the detector
+    /// would take it as "the service is accepting requests", flipping a `Starting`
+    /// service to `Running` and aborting the launch as canceled.
+    pub(crate) async fn append_log_entry(&self, service_id: &str, source: LogSource, text: String) {
         let text = truncate_log_text(strip_ansi_sequences(&text));
         if text.is_empty() {
             return;

@@ -47,4 +47,11 @@ describe('service forms', () => {
     expect(buildServiceForm({ ...service(), compileBeforeLaunch: false }).compileBeforeLaunch).toBe(false);
     expect(buildServiceForm(service()).compileBeforeLaunch).toBe(true);
   });
+
+  it('keeps treating the form as a simple directory import when the checkbox is left on', () => {
+    const form = { ...buildServiceForm(), workingDir: 'D:\\workspace\\service' };
+
+    expect(form.compileBeforeLaunch).toBe(true);
+    expect(isSimpleDirectoryImportForm(form)).toBe(true);
+  });
 });

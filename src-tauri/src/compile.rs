@@ -71,6 +71,18 @@ pub(crate) fn compile_command_args(settings: &AppSettings, plan: &CompilePlan) -
     args
 }
 
+/// The system log line explaining what a `CompilePlan::Module` run will compile.
+pub(crate) fn module_plan_notice(module_dir: &Path) -> &'static str {
+    let is_aggregator = read_pom(module_dir)
+        .map(|pom| !extract_maven_modules(&strip_xml_comments(&pom)).is_empty())
+        .unwrap_or(false);
+    if is_aggregator {
+        "This module is an aggregator POM. The whole project will be compiled."
+    } else {
+        "No aggregator POM found above this module. Only this module will be compiled."
+    }
+}
+
 /// The directory `mvn` runs in: the aggregator root when one was found, else the module.
 pub(crate) fn compile_working_dir<'a>(module_dir: &'a Path, plan: &'a CompilePlan) -> &'a Path {
     match plan {
@@ -79,9 +91,17 @@ pub(crate) fn compile_working_dir<'a>(module_dir: &'a Path, plan: &'a CompilePla
     }
 }
 
-/// Reads a directory's pom.xml, returning `None` when it is missing or unreadable.
+/// Reads a directory's pom.xml, returning `None` only when it is missing or cannot
+/// be opened.
+///
+/// Decoding is deliberately lossy: Maven accepts poms in other encodings (a GBK pom
+/// with Chinese comments is common on Chinese Windows), and only the ASCII
+/// `<modules>` / `<artifactId>` tags are parsed, so mojibake in a comment is harmless.
+/// Treating such a pom as missing would silently skip compilation.
 fn read_pom(dir: &Path) -> Option<String> {
-    std::fs::read_to_string(dir.join("pom.xml")).ok()
+    std::fs::read(dir.join("pom.xml"))
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Removes `<!-- ... -->` blocks so a commented-out `<modules>` declaration is not
@@ -156,8 +176,7 @@ impl ServicePilotBackend {
             self.append_log(
                 service_id,
                 LogSource::System,
-                "No aggregator POM found above this module. Only this module will be compiled."
-                    .to_string(),
+                module_plan_notice(module_dir).to_string(),
             )
             .await;
         }
@@ -285,7 +304,9 @@ impl ServicePilotBackend {
             }
             let line = decode_process_line(&bytes);
             bytes.clear();
-            self.append_log(service_id, source.clone(), line).await;
+            // Not `append_log`: compile output must not feed the access-url and
+            // startup detectors (see `append_log_entry`).
+            self.append_log_entry(service_id, source.clone(), line).await;
         }
     }
 }
