@@ -235,6 +235,8 @@ type Copy = {
   classpathPlaceholder: string;
   jvmArgs: string;
   jvmArgsPlaceholder: string;
+  compileBeforeLaunch: string;
+  compileBeforeLaunchHint: string;
   generateClasspath: string;
   workingDirPlaceholder: string;
   serviceNamePlaceholder: string;
@@ -398,6 +400,8 @@ const COPY: Record<AppLanguage, Copy> = {
     classpathPlaceholder: '默认：target/classes;target/dependency/*',
     jvmArgs: 'JVM 参数',
     jvmArgsPlaceholder: '例如：-Xms256m -Xmx1024m',
+    compileBeforeLaunch: '启动前编译',
+    compileBeforeLaunchHint: '启动前执行 mvn compile，确保运行的是最新代码',
     generateClasspath: '生成默认',
     workingDirPlaceholder: '请选择项目目录',
     serviceNamePlaceholder: '例如：gateway / user-service',
@@ -558,6 +562,8 @@ const COPY: Record<AppLanguage, Copy> = {
     classpathPlaceholder: 'Default: target/classes;target/dependency/*',
     jvmArgs: 'JVM Args',
     jvmArgsPlaceholder: 'For example: -Xms256m -Xmx1024m',
+    compileBeforeLaunch: 'Compile before launch',
+    compileBeforeLaunchHint: 'Run mvn compile before launch so the service always starts from current code',
     generateClasspath: 'Use Default',
     workingDirPlaceholder: 'Choose the project folder',
     serviceNamePlaceholder: 'For example: gateway / user-service',
@@ -2501,7 +2507,11 @@ export function App() {
         serviceForm.serviceKind === 'spring' &&
         (serviceForm.launchType === 'java-main' || serviceForm.launchType === 'maven')
           ? parseArgs(serviceForm.jvmArgsText)
-          : []
+          : [],
+      compileBeforeLaunch:
+        serviceForm.serviceKind === 'spring' && serviceForm.launchType === 'java-main'
+          ? serviceForm.compileBeforeLaunch
+          : false
     };
 
     await runAction(`save-service-${payload.id ?? 'new'}`, async () => {
@@ -3650,6 +3660,17 @@ export function App() {
                         placeholder={copy.jvmArgsPlaceholder}
                         onChange={(event) => setServiceForm({ ...serviceForm, jvmArgsText: event.target.value })}
                       />
+                    </label>
+                  )}
+
+                  {serviceForm.serviceKind === 'spring' && serviceForm.launchType === 'java-main' && (
+                    <label className="toggle-field field--full" title={copy.compileBeforeLaunchHint}>
+                      <input
+                        type="checkbox"
+                        checked={serviceForm.compileBeforeLaunch}
+                        onChange={(event) => setServiceForm({ ...serviceForm, compileBeforeLaunch: event.target.checked })}
+                      />
+                      <span>{copy.compileBeforeLaunch}</span>
                     </label>
                   )}
 

@@ -22,6 +22,7 @@ export type ServiceFormState = {
   mainClass: string;
   classpath: string;
   jvmArgsText: string;
+  compileBeforeLaunch: boolean;
 };
 
 export function buildServiceForm(service?: ServiceConfig, groups?: ServiceGroup[]): ServiceFormState {
@@ -46,7 +47,8 @@ export function buildServiceForm(service?: ServiceConfig, groups?: ServiceGroup[
     mavenDisableFork: service?.mavenDisableFork ?? false,
     mainClass: service?.mainClass ?? '',
     classpath: service?.classpath ?? '',
-    jvmArgsText: service ? service.jvmArgs?.join(' ') ?? '' : DEFAULT_SPRING_JVM_ARGS_TEXT
+    jvmArgsText: service ? service.jvmArgs?.join(' ') ?? '' : DEFAULT_SPRING_JVM_ARGS_TEXT,
+    compileBeforeLaunch: service?.compileBeforeLaunch ?? true
   };
 }
 

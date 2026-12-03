@@ -38,4 +38,13 @@ describe('service forms', () => {
       })
     ).toBe(true);
   });
+
+  it('defaults new services to compiling before launch', () => {
+    expect(buildServiceForm().compileBeforeLaunch).toBe(true);
+  });
+
+  it('preserves an existing service choice not to compile before launch', () => {
+    expect(buildServiceForm({ ...service(), compileBeforeLaunch: false }).compileBeforeLaunch).toBe(false);
+    expect(buildServiceForm(service()).compileBeforeLaunch).toBe(true);
+  });
 });

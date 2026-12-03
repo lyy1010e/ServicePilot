@@ -42,6 +42,8 @@ export interface ServiceConfig {
   mainClass?: string;
   classpath?: string;
   jvmArgs?: string[];
+  /** Run `mvn compile` before launching. Only applies to Spring services launched with `java-main`. Defaults to true. */
+  compileBeforeLaunch?: boolean;
 }
 
 export interface ServiceGroup {
