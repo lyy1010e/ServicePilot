@@ -728,6 +728,14 @@ fn compile_args_include_maven_settings_and_aggregator_selection() {
 }
 
 #[test]
+fn compilation_failed_message_is_stable() {
+    assert_eq!(
+        compilation_failed_message(),
+        "Compilation failed. See service logs for details."
+    );
+}
+
+#[test]
 fn spring_startup_access_signal_marks_only_starting_spring_services_ready() {
     assert!(is_spring_startup_access_signal(
         &RuntimeStatus::Starting,

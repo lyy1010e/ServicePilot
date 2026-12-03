@@ -273,6 +273,11 @@ impl ServicePilotBackend {
         }
 
         let mut service = service;
+        if should_compile_before_launch(&service)
+            && !self.compile_before_launch(service_id, &service, &settings).await?
+        {
+            return Ok(());
+        }
         if self.should_prepare_java_main_classpath(&service).await {
             self.mark_project_preparing(service_id, "Preparing Java classpath...".to_string())
                 .await;
@@ -858,7 +863,7 @@ impl ServicePilotBackend {
         )
     }
 
-    fn assign_to_process_job(&self, pid: u32) -> BackendResult<()> {
+    pub(crate) fn assign_to_process_job(&self, pid: u32) -> BackendResult<()> {
         #[cfg(windows)]
         {
             self.process_job.assign(pid)
@@ -1037,7 +1042,7 @@ pub(crate) fn local_port_warning(port: u16, failures: u8) -> Option<String> {
         .then(|| format!("Local port {port} is not accepting connections."))
 }
 
-async fn read_limited_process_line<R: AsyncBufRead + Unpin>(
+pub(crate) async fn read_limited_process_line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     line: &mut Vec<u8>,
 ) -> std::io::Result<usize> {

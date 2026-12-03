@@ -47,6 +47,7 @@ use app::show_main_window;
 use common::*;
 use compile::*;
 use frontend_support::*;
+use runtime::read_limited_process_line;
 use idea_support::*;
 use log_parsing::*;
 use models::*;

@@ -125,3 +125,167 @@ fn normalize_path(path: &Path) -> PathBuf {
 /// Limits how far `resolve_compile_plan` walks up looking for an aggregator POM,
 /// so a module placed deep in the tree never reaches the filesystem root.
 const MAX_AGGREGATOR_SEARCH_DEPTH: usize = 8;
+
+impl ServicePilotBackend {
+    /// Compiles a Java Main service's Maven project before it is launched.
+    ///
+    /// Returns `Ok(true)` when the launch may continue, `Ok(false)` when the user
+    /// stopped the service while it was compiling, and `Err` when compilation
+    /// failed (the service is already marked as a compile failure).
+    pub(crate) async fn compile_before_launch(
+        &self,
+        service_id: &str,
+        service: &ServiceConfig,
+        settings: &AppSettings,
+    ) -> BackendResult<bool> {
+        let module_dir = Path::new(&service.working_dir);
+        let plan = resolve_compile_plan(module_dir);
+        if matches!(plan, CompilePlan::NoPom) {
+            self.append_log(
+                service_id,
+                LogSource::System,
+                "No pom.xml found. Skipping compilation.".to_string(),
+            )
+            .await;
+            return Ok(true);
+        }
+
+        self.mark_project_preparing(service_id, "Compiling project...".to_string())
+            .await;
+        if matches!(plan, CompilePlan::Module) {
+            self.append_log(
+                service_id,
+                LogSource::System,
+                "No aggregator POM found above this module. Only this module will be compiled."
+                    .to_string(),
+            )
+            .await;
+        }
+        if self.startup_was_canceled(service_id).await {
+            self.log_startup_canceled(service_id).await;
+            return Ok(false);
+        }
+
+        let args = compile_command_args(settings, &plan);
+        let launch = LaunchSpec {
+            command: "mvn".to_string(),
+            env: service.env.clone(),
+            args: args.clone(),
+            command_line: String::new(),
+        };
+        let (process_command, process_args) = prepare_spawn_command(&launch);
+        let mut command = Command::new(&process_command);
+        command
+            .args(&process_args)
+            .current_dir(compile_working_dir(module_dir, &plan))
+            .envs(std::env::vars())
+            .envs(&service.env)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+
+        self.append_log(
+            service_id,
+            LogSource::System,
+            format!("Compiling: {}", to_command_line("mvn", &args)),
+        )
+        .await;
+
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                if self.startup_was_canceled(service_id).await {
+                    self.log_startup_canceled(service_id).await;
+                    return Ok(false);
+                }
+                self.mark_process_failed(service_id, error.to_string(), FailureCategory::Compile)
+                    .await;
+                return Err(error.to_string());
+            }
+        };
+
+        let pid = child.id().unwrap_or_default();
+        if let Err(error) = self.assign_to_process_job(pid) {
+            kill_process_tree(pid).await;
+            let _ = child.wait().await;
+            self.mark_process_failed(service_id, error.clone(), FailureCategory::Compile)
+                .await;
+            return Err(error);
+        }
+        if !self.track_startup_helper_process(service_id, pid).await {
+            kill_process_tree(pid).await;
+            let _ = child.wait().await;
+            self.log_startup_canceled(service_id).await;
+            return Ok(false);
+        }
+
+        // Drain both pipes while the process runs. Waiting first would deadlock once
+        // Maven fills the pipe buffer, and would hold every line back until the end.
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (status, (), ()) = tokio::join!(
+            child.wait(),
+            self.drain_stream_into_logs(service_id, stdout, LogSource::Stdout),
+            self.drain_stream_into_logs(service_id, stderr, LogSource::Stderr),
+        );
+
+        self.untrack_startup_helper_process(service_id, pid).await;
+
+        let status = match status {
+            Ok(status) => status,
+            Err(error) => {
+                self.mark_process_failed(service_id, error.to_string(), FailureCategory::Compile)
+                    .await;
+                return Err(error.to_string());
+            }
+        };
+
+        // A stop request kills the tracked process, which ends the pipes and this wait.
+        if self.startup_was_canceled(service_id).await {
+            self.log_startup_canceled(service_id).await;
+            return Ok(false);
+        }
+        if !status.success() {
+            self.mark_process_failed(
+                service_id,
+                compilation_failed_message(),
+                FailureCategory::Compile,
+            )
+            .await;
+            return Err(compilation_failed_message());
+        }
+        self.append_log(
+            service_id,
+            LogSource::System,
+            "Compilation finished.".to_string(),
+        )
+        .await;
+
+        Ok(true)
+    }
+
+    /// Reads a child's pipe line by line into the service log.
+    async fn drain_stream_into_logs(
+        &self,
+        service_id: &str,
+        stream: Option<impl tokio::io::AsyncRead + Unpin>,
+        source: LogSource,
+    ) {
+        let Some(stream) = stream else {
+            return;
+        };
+        let mut reader = BufReader::new(stream);
+        let mut bytes = Vec::new();
+        while let Ok(read) = read_limited_process_line(&mut reader, &mut bytes).await {
+            if read == 0 {
+                break;
+            }
+            let line = decode_process_line(&bytes);
+            bytes.clear();
+            self.append_log(service_id, source.clone(), line).await;
+        }
+    }
+}

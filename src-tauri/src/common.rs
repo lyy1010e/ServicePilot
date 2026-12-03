@@ -28,6 +28,10 @@ pub(crate) fn classpath_preparation_failed_message() -> String {
     "Failed to prepare Java classpath. See service logs for details.".to_string()
 }
 
+pub(crate) fn compilation_failed_message() -> String {
+    "Compilation failed. See service logs for details.".to_string()
+}
+
 pub(crate) fn trim_line_end(mut bytes: &[u8]) -> &[u8] {
     if bytes.ends_with(b"\n") {
         bytes = &bytes[..bytes.len() - 1];
