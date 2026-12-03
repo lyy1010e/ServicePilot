@@ -147,6 +147,10 @@ pub(crate) struct ServiceConfig {
     pub(crate) maven_debug_mode: bool,
     #[serde(default)]
     pub(crate) maven_disable_fork: bool,
+    /// Compile the Maven project before launching so the service always runs
+    /// current code. Only honored by Spring services using `JavaMain`.
+    #[serde(default = "default_true")]
+    pub(crate) compile_before_launch: bool,
     pub(crate) main_class: Option<String>,
     pub(crate) classpath: Option<String>,
     #[serde(default)]
@@ -264,6 +268,9 @@ pub(crate) struct SaveServiceInput {
     pub(crate) maven_force_update: Option<bool>,
     pub(crate) maven_debug_mode: Option<bool>,
     pub(crate) maven_disable_fork: Option<bool>,
+    /// Absent means "on", matching `ServiceConfig::compile_before_launch`'s default.
+    #[serde(default)]
+    pub(crate) compile_before_launch: Option<bool>,
     pub(crate) main_class: Option<String>,
     pub(crate) classpath: Option<String>,
     #[serde(default)]

@@ -27,6 +27,7 @@ fn service(
         maven_force_update: false,
         maven_debug_mode: false,
         maven_disable_fork: false,
+        compile_before_launch: true,
         main_class: None,
         classpath: None,
         jvm_args: Vec::new(),
@@ -537,6 +538,193 @@ fn local_module_repository_jars_are_dropped_but_third_party_jars_are_kept() {
         &format!("{repo}\\com\\anker\\hzero\\scp-task\\1.0.0-SNAPSHOT\\scp-task-1.0.0-SNAPSHOT.jar"),
         &local
     ));
+}
+
+#[test]
+fn compile_before_launch_defaults_to_true_for_existing_configs() {
+    let config = serde_json::from_value::<ServiceConfig>(json!({
+        "id": "service-1",
+        "name": "service",
+        "serviceKind": "spring",
+        "launchType": "java-main",
+        "workingDir": "D:\\workspace\\service",
+        "command": "java",
+        "port": null,
+        "url": null,
+        "frontendScript": null,
+        "mainClass": "com.example.Application",
+        "classpath": null
+    }))
+    .unwrap();
+
+    assert!(config.compile_before_launch);
+}
+
+#[test]
+fn compile_before_launch_only_applies_to_spring_java_main_services() {
+    let mut java = service(LaunchType::JavaMain, ServiceKind::Spring, "java", &[]);
+    assert!(should_compile_before_launch(&java));
+
+    java.compile_before_launch = false;
+    assert!(!should_compile_before_launch(&java));
+
+    let mut maven = service(LaunchType::Maven, ServiceKind::Spring, "mvn", &[]);
+    maven.compile_before_launch = true;
+    assert!(!should_compile_before_launch(&maven));
+}
+
+fn write_aggregator_fixture() -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("service-pilot-test-{}", new_id()));
+    let module = root.join("platform").join("application");
+    std::fs::create_dir_all(&module).unwrap();
+    std::fs::write(
+        root.join("pom.xml"),
+        "<project><artifactId>root-app</artifactId>\
+         <modules><module>platform</module></modules></project>",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("platform").join("pom.xml"),
+        "<project><artifactId>platform-app</artifactId>\
+         <modules><module>application</module></modules></project>",
+    )
+    .unwrap();
+    std::fs::write(
+        module.join("pom.xml"),
+        "<project><parent><artifactId>platform-app</artifactId></parent>\
+         <artifactId>application</artifactId></project>",
+    )
+    .unwrap();
+    (root, module)
+}
+
+#[test]
+fn compile_plan_is_no_pom_when_module_has_no_pom() {
+    let root = std::env::temp_dir().join(format!("service-pilot-test-{}", new_id()));
+    std::fs::create_dir_all(&root).unwrap();
+
+    assert!(matches!(
+        resolve_compile_plan(&root),
+        CompilePlan::NoPom
+    ));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn compile_plan_falls_back_when_module_is_itself_an_aggregator() {
+    let (root, module) = write_aggregator_fixture();
+    std::fs::write(
+        module.join("pom.xml"),
+        "<project><artifactId>application</artifactId>\
+         <modules><module>api</module></modules></project>",
+    )
+    .unwrap();
+
+    assert!(matches!(resolve_compile_plan(&module), CompilePlan::Module));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn aggregator_root_is_nearest_ancestor_declaring_the_module() {
+    let (root, module) = write_aggregator_fixture();
+
+    // The nearest ancestor declaring the module wins, and the module's own
+    // artifactId (not its <parent>) is what -pl targets.
+    assert_eq!(
+        resolve_compile_plan(&module),
+        CompilePlan::Aggregator {
+            root: root.join("platform"),
+            artifact_id: "application".to_string(),
+        }
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn aggregator_root_matches_relative_module_paths() {
+    let (root, module) = write_aggregator_fixture();
+    std::fs::write(
+        root.join("platform").join("pom.xml"),
+        "<project><artifactId>platform-app</artifactId>\
+         <modules><module>./application</module></modules></project>",
+    )
+    .unwrap();
+
+    assert_eq!(
+        resolve_compile_plan(&module),
+        CompilePlan::Aggregator {
+            root: root.join("platform"),
+            artifact_id: "application".to_string(),
+        }
+    );
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn aggregator_root_ignores_modules_inside_xml_comments() {
+    let (root, module) = write_aggregator_fixture();
+    std::fs::write(
+        root.join("platform").join("pom.xml"),
+        "<project><artifactId>platform-app</artifactId>\
+         <!-- <modules><module>application</module></modules> --></project>",
+    )
+    .unwrap();
+
+    assert_eq!(resolve_compile_plan(&module), CompilePlan::Module);
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn compile_args_omit_empty_maven_settings() {
+    let mut settings = default_settings();
+    settings.maven_settings_file = "   ".to_string();
+    settings.maven_local_repository = String::new();
+
+    assert_eq!(
+        compile_command_args(
+            &settings,
+            &CompilePlan::Module
+        ),
+        vec!["-DskipTests".to_string(), "compile".to_string()]
+    );
+}
+
+#[test]
+fn compile_args_include_maven_settings_and_aggregator_selection() {
+    let settings = AppSettings {
+        language: AppLanguage::ZhCn,
+        maven_settings_file: "D:\\environment\\settings.xml".to_string(),
+        maven_local_repository: "D:\\environment\\repository".to_string(),
+        clear_logs_on_restart: true,
+        resume_services_on_launch: false,
+    };
+
+    let args = compile_command_args(
+        &settings,
+        &CompilePlan::Aggregator {
+            root: PathBuf::from("D:\\workspace"),
+            artifact_id: "application".to_string(),
+        },
+    );
+
+    assert_eq!(
+        args,
+        vec![
+            "-s",
+            "D:\\environment\\settings.xml",
+            "-Dmaven.repo.local=D:\\environment\\repository",
+            "-DskipTests",
+            "-pl",
+            ":application",
+            "-am",
+            "compile",
+        ]
+    );
 }
 
 #[test]

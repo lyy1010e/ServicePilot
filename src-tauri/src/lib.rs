@@ -26,6 +26,7 @@ use tokio::{
 mod app;
 mod commands;
 mod common;
+mod compile;
 mod frontend_support;
 mod groups;
 mod idea_support;
@@ -44,6 +45,7 @@ mod tests;
 pub use app::run;
 use app::show_main_window;
 use common::*;
+use compile::*;
 use frontend_support::*;
 use idea_support::*;
 use log_parsing::*;

@@ -170,6 +170,7 @@ impl ServicePilotBackend {
             maven_force_update: false,
             maven_debug_mode: false,
             maven_disable_fork: false,
+            compile_before_launch: true,
             main_class: Some(selected_config.main_class.clone()),
             classpath: Some(classpath),
             jvm_args,
@@ -306,6 +307,7 @@ impl ServicePilotBackend {
             maven_force_update: false,
             maven_debug_mode: false,
             maven_disable_fork: false,
+            compile_before_launch: false,
             main_class: None,
             classpath: None,
             jvm_args: Vec::new(),
@@ -501,6 +503,7 @@ impl ServicePilotBackend {
             maven_force_update: false,
             maven_debug_mode: false,
             maven_disable_fork: false,
+            compile_before_launch: false,
             main_class: None,
             classpath: None,
             jvm_args: Vec::new(),
@@ -701,6 +704,7 @@ impl ServicePilotBackend {
             maven_force_update: input.maven_force_update.unwrap_or(false),
             maven_debug_mode: input.maven_debug_mode.unwrap_or(false),
             maven_disable_fork: input.maven_disable_fork.unwrap_or(false),
+            compile_before_launch: input.compile_before_launch.unwrap_or(true),
             main_class: input
                 .main_class
                 .map(|value| value.trim().to_string())
